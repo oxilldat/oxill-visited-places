@@ -1,0 +1,13 @@
+import 'maplibre-gl/dist/maplibre-gl.css';
+import '../../styles.source.css';
+import { App } from './obsidian.mjs';
+import { PlaceStore } from '../../src/place-store.ts';
+import { PlacesModal } from '../../src/ui/places-modal.ts';
+import { parseYandexHtml } from '../../src/core/yandex.ts';
+import pushkin from '../fixtures/pushkin.json';
+import hermitage from '../fixtures/hermitage.json';
+const app=new App();const store=new PlaceStore(app,()=> 'Places');
+for(const [index,sample] of [pushkin,hermitage].entries())await store.create({...parseYandexHtml(sample.html,sample.url),status:index?'wish':'visited',category:index?'Музей':'Ресторан',personalNotes:index?'Хочу выделить целый день на посещение.':'Вернуться на завтрак.'});
+const plugin={app,store,settings:{folder:'Places',remotePhotos:true,photoFolder:'Places/Photos'},modal:null};
+const modal=new PlacesModal(plugin);plugin.modal=modal;modal.open();
+document.getElementById('preview-theme').onclick=()=>{document.body.classList.toggle('theme-dark');app.workspace.emit('css-change');};

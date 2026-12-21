@@ -1,0 +1,7 @@
+node_modules/
+.test/
+.preview/
+main.js
+styles.css
+main.css
+*.zip

@@ -1,0 +1,38 @@
+{
+  "name": "oxill-visited-places",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Save places from Yandex Maps and Google Maps through Oxill Forms and explore your notes on a modal map.",
+  "license": "MIT",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "node scripts/test.mjs",
+    "preview": "node scripts/preview.mjs",
+    "build": "npm run check && node esbuild.config.mjs production",
+    "dev": "node esbuild.config.mjs",
+    "lint": "eslint src"
+  },
+  "dependencies": {
+    "maplibre-gl": "5.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "24.6.1",
+    "@typescript-eslint/parser": "8.65.0",
+    "esbuild": "0.25.10",
+    "eslint": "9.39.5",
+    "eslint-plugin-obsidianmd": "0.4.1",
+    "obsidian": "1.13.1",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.65.0",
+    "yaml": "^2.8.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/oxilldat/oxill-visited-places.git"
+  },
+  "homepage": "https://github.com/oxilldat/oxill-visited-places#readme",
+  "bugs": {
+    "url": "https://github.com/oxilldat/oxill-visited-places/issues"
+  }
+}
