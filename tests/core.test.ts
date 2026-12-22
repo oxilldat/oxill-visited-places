@@ -7,6 +7,19 @@ import { googleLink, googleResource, parseGoogleHtml } from '../src/core/google'
 import { importLinks, linkProvider } from '../src/core/import-links';
 import { imageExtension } from '../src/integrations/photos';
 import { PlaceStore, splitNote } from '../src/place-store';
+import { MARKER_COLORS, normalizeMarkers } from '../src/core/marker-style';
+import { askPlace, compatibleForm, formDefinition, formsApi, selectedForm, type FormDefinition } from '../src/integrations/forms';
+import { emptyBindings, ensureSavedForms, normalizeBindings, migrateFormNames, FORM_ROLES } from '../src/integrations/saved-forms';
+import { forms024Api } from '../src/integrations/forms-024';
+
+test('marker settings preserve legacy defaults and reject arbitrary colors and malformed icons', () => {
+  assert.equal(MARKER_COLORS.length, 15);
+  assert.deepEqual(normalizeMarkers(null), { wish: { color: 'purple', icon: 'bookmark', ink: 'white' }, visited: { color: 'green', icon: 'check', ink: 'white' } });
+  const styles = normalizeMarkers({ wish: { color: '#ff0011', icon: '<svg>', ink: 'red' }, visited: { color: 'blue', icon: 'camera', ink: 'black' } });
+  assert.deepEqual(styles.wish, { color: 'purple', icon: 'bookmark', ink: 'white' });
+  assert.deepEqual(styles.visited, { color: 'blue', icon: 'camera', ink: 'black' });
+  styles.wish.color = 'red'; assert.equal(normalizeMarkers(undefined).wish.color, 'purple');
+});
 import { App as MockApp } from './obsidian-mock';
 import type { App } from 'obsidian';
 import { stringify } from 'yaml';
@@ -85,6 +98,56 @@ test('filters search address and category, retaining status semantics', () => {
 });
 test('HTML entity decoder tolerates malformed codepoints', () => assert.equal(decodeHtml('&#x110000; &lt;x&gt;'), ' <x>'));
 const storeFixture = () => { const app = new MockApp(); return { app, store: new PlaceStore(app as unknown as App, () => 'Places') }; };
+function connectorFixture() {
+  const forms: FormDefinition[] = [];
+  const api = { renameForm: async (oldName: string, nextName: string) => { if (forms.some(form => form.name === nextName)) throw new Error('conflict'); const form = forms.find(form => form.name === oldName); if (!form) throw new Error('missing'); form.name = nextName; }, openForm: async () => ({ ok: false, getData: () => ({}) }), listForms: () => forms.map(form => form.name), getForm: (name: string) => forms.find(form => form.name === name), createForm: async (form: FormDefinition) => { if (forms.some(existing => existing.name === form.name)) throw new Error('conflict'); forms.push(structuredClone(form)); } };
+  const app = Object.assign(new MockApp(), { plugins: { plugins: { 'oxill-forms': { api } } } });
+  return { app: app as unknown as App, forms };
+}
+test('connector creates dedicated saved forms once and preserves conflicting user forms', async () => {
+  const { app, forms } = connectorFixture(); const bindings = emptyBindings();
+  forms.push({ ...formDefinition('place', 'Images'), folder: 'User forms', title: 'User form' });
+  const original = JSON.stringify(forms[0]); let writes = 0;
+  await ensureSavedForms(app, 'My places forms', 'Images', bindings, async () => { writes++; });
+  assert.equal(forms.length, 5); assert.equal(writes, 4); assert.equal(JSON.stringify(forms[0]), original);
+  assert.notEqual(bindings.place, forms[0]?.name); assert.ok(forms.slice(1).every(form => form.folder === 'My places forms'));
+  await ensureSavedForms(app, 'Other target', 'Images', bindings, async () => { writes++; });
+  assert.equal(forms.length, 5); assert.equal(writes, 4);
+  assert.equal(selectedForm(app, 'place', 'Images', bindings).name, bindings.place);
+});
+test('missing selected form is reported, not silently recreated or replaced', async () => {
+  const { app, forms } = connectorFixture(); const bindings = { ...emptyBindings(), yandex: 'deleted' };
+  await assert.rejects(() => ensureSavedForms(app, 'Folder', 'Images', bindings, async () => {}), /formSelectionError/);
+  assert.equal(forms.length, 0); assert.throws(() => selectedForm(app, 'yandex', '', bindings), /formSelectionError/);
+  assert.throws(() => formsApi(new MockApp() as unknown as App), /formsError/);
+});
+test('saved form compatibility checks field names, types and stable status values', () => {
+  const form = formDefinition('place', 'Images'); assert.ok(compatibleForm(form, 'place'));
+  assert.equal(compatibleForm({ ...form, fields: form.fields.slice(1) }, 'place'), false);
+  const broken = structuredClone(form); const status = broken.fields.find(field => field.name === 'status');
+  if (status) status.input = { type: 'select', source: 'fixed', options: [{ value: 'other', label: 'Other' }] };
+  assert.equal(compatibleForm(broken, 'place'), false);
+  assert.deepEqual(normalizeBindings({ place: 17, google: 'my-form' }), { ...emptyBindings(), google: 'my-form' });
+});
+test('connector persistence failure can be retried without duplicate forms', async () => {
+  const { app, forms } = connectorFixture(); const bindings = emptyBindings();
+  await assert.rejects(() => ensureSavedForms(app, 'Folder', 'Images', bindings, async () => { throw new Error('disk'); }), /disk/);
+  assert.equal(bindings.yandex, ''); assert.equal(forms.length, 1);
+  await ensureSavedForms(app, 'Folder', 'Images', bindings, async () => {});
+  assert.equal(forms.length, 4);
+});
+test('place dialog uses the selected saved definition while passing imported values', async () => {
+  const saved = { ...formDefinition('place', 'Custom photos'), name: 'my-place-form', title: 'My saved form' };
+  let opened: string | FormDefinition | undefined;
+  let values: unknown;
+  const app = Object.assign(new MockApp(), { plugins: { plugins: { 'oxill-forms': { api: {
+    getForm: (name: string) => name === saved.name ? saved : undefined,
+    openForm: async (definition: string | FormDefinition, options?: { values: unknown }) => { opened = definition; values = options?.values; return { ok: false, getData: () => ({}) }; },
+  } } } } });
+  assert.equal(await askPlace(app as unknown as App, draft(), false, 'Images', { ...emptyBindings(), place: saved.name }), null);
+  assert.equal(typeof opened === 'object' && opened.title, 'My saved form');
+  assert.equal((values as { name: string }).name, draft().name);
+});
 test('store creates Markdown and directories, reads all fields and personal text back', async () => {
   const { app, store } = storeFixture();
   const saved = await store.create({ ...draft(), personalNotes: 'Мои впечатления\n\n[[Связанная заметка]]' });
@@ -197,4 +260,70 @@ test('Google and legacy Yandex notes round-trip without losing source identity',
   const restored = fromFrontmatter('a.md', frontmatterFor(google)); assert.ok(restored); assert.ok(sameSource(google, restored)); assert.deepEqual(restored.localPhotos, google.localPhotos);
   const legacy = fromFrontmatter('old.md', { oxill_place: true, coordinates: [1, 2], yandex_url: source, yandex_id: '123' });
   assert.equal(legacy?.provider, 'yandex'); assert.equal(legacy?.sourceUrl, source);
+});
+
+test('generated form IDs and collision suffixes contain Latin letters only', async () => {
+  for (const role of FORM_ROLES) assert.match(formDefinition(role, 'Photos').name, /^[A-Za-z]+$/);
+  const { app, forms } = connectorFixture(); forms.push({ ...formDefinition('place', 'Photos'), folder: 'Other' });
+  const bindings = emptyBindings(); await ensureSavedForms(app, 'Dedicated', 'Photos', bindings, async () => {});
+  assert.match(bindings.place, /^[A-Za-z]+$/); assert.equal(bindings.place, 'oxvpPlaceA');
+});
+test('legacy dashed form IDs migrate without changing fields and bindings follow', async () => {
+  const { app, forms } = connectorFixture(); const bindings = emptyBindings();
+  const old = { yandex: 'oxvp-yandex-link', google: 'oxvp-google-link', batch: 'oxvp-batch-links', place: 'oxvp-place' };
+  for (const role of FORM_ROLES) { forms.push({ ...formDefinition(role, 'Photos'), name: old[role], folder: 'Dedicated' }); bindings[role] = old[role]; }
+  forms.push({ ...formDefinition('place', 'Photos'), name: 'visited-place', folder: 'Legacy' });
+  const fields = forms.map(form => JSON.stringify(form.fields));
+  await migrateFormNames(app, bindings, async () => {});
+  assert.equal(forms.length, 5); assert.ok(forms.every(form => /^[A-Za-z]+$/.test(form.name)));
+  assert.deepEqual(forms.map(form => JSON.stringify(form.fields)), fields);
+  assert.equal(bindings.place, 'oxvpPlace'); assert.ok(forms.some(form => form.name === 'visitedPlace'));
+  await migrateFormNames(app, bindings, async () => {}); assert.equal(forms.length, 5);
+});
+test('catalog Forms 0.2.4 compatibility: auto-create, move and rename preserve unrelated data', async () => {
+  const unrelated = { ...formDefinition('place', 'Images'), name: 'myForm', folder: 'Mine', template: 'Keep my template' };
+  const state = { forms: [unrelated] as FormDefinition[], folders: ['Empty', 'Mine'] };
+  let refreshed = 0;
+  const readApi = { openForm: async () => ({ ok: false, getData: () => ({}) }), listForms: () => state.forms.map(form => form.name), getForm: (name: string) => state.forms.find(form => form.name === name) };
+  const plugin = { manifest: { version: '0.2.4' }, settings: state, updateSettings: async (patch: typeof state) => { state.forms = patch.forms; state.folders = patch.folders; }, refreshCommands: () => { refreshed++; } };
+  const api = forms024Api(plugin, readApi); assert.equal(forms024Api(plugin, readApi), api);
+  const app = Object.assign(new MockApp(), { plugins: { plugins: { 'oxill-forms': { ...plugin, api: readApi } } } });
+  const bindings = emptyBindings(); await ensureSavedForms(app as unknown as App, 'Places', 'Images', bindings, async () => {});
+  assert.equal(state.forms.length, 5); assert.equal(state.forms[0], unrelated);
+  await api.moveForm?.(bindings.place, 'Travel'); await api.renameForm?.(bindings.place, 'placeDetails');
+  assert.equal(api.getForm?.('placeDetails')?.folder, 'Travel'); assert.equal(state.forms[0], unrelated);
+  assert.ok(state.folders.includes('Empty')); assert.equal(refreshed, 6);
+});
+test('catalog Forms bridge rolls back failed writes and queue remains usable', async () => {
+  let forms: FormDefinition[] = []; let fail = true;
+  const readApi = { openForm: async () => ({ ok: false, getData: () => ({}) }), listForms: () => forms.map(form => form.name), getForm: (name: string) => forms.find(form => form.name === name) };
+  const plugin = { manifest: { version: '0.2.4' }, settings: { folders: [] }, refreshCommands: () => {}, updateSettings: async (patch: { forms: FormDefinition[] }) => { forms = patch.forms; if (fail) { fail = false; throw new Error('disk'); } } };
+  const api = forms024Api(plugin, readApi);
+  await assert.rejects(() => api.createForm!(formDefinition('place', 'Images')), /disk/); assert.equal(forms.length, 0);
+  await api.createForm!(formDefinition('place', 'Images')); assert.equal(forms.length, 1);
+});
+test('Forms reinstall restores generated forms but not missing custom selections', async () => {
+  const { app, forms } = connectorFixture(); const bindings = { yandex: 'oxvpYandexLink', google: 'oxvpGoogleLink', batch: 'oxvpBatchLinks', place: 'oxvpPlace' };
+  await ensureSavedForms(app, 'Places', 'Photos', bindings, async () => {});
+  assert.equal(forms.length, 4); assert.ok(forms.every(form => form.folder === 'Places'));
+  await ensureSavedForms(app, 'Places', 'Photos', bindings, async () => {}); assert.equal(forms.length, 4);
+});
+test('quick status toggle changes only place_status and retains personal text, photos and visit date', async () => {
+  const { app, store } = storeFixture();
+  const place = await store.create({ ...draft(), status: 'wish', visitedOn: '2026-10-12', personalNotes: 'Keep my personal notes.' });
+  const raw = app.vault.contents.get(place.path)!;
+  app.vault.contents.set(place.path, raw.replace('oxill_place: true', 'oxill_place: true\ncustom_property: keep'));
+  const before = splitNote(app.vault.contents.get(place.path)!);
+  assert.equal((await store.toggleStatus(place.path)).status, 'visited');
+  const after = splitNote(app.vault.contents.get(place.path)!);
+  assert.deepEqual(after.fm, { ...before.fm, place_status: 'visited' }); assert.equal(after.body, before.body);
+  assert.equal((await store.toggleStatus(place.path)).status, 'wish');
+  assert.deepEqual(splitNote(app.vault.contents.get(place.path)!).fm, before.fm);
+});
+test('quick status toggle refuses invalid notes without writing them', async () => {
+  const { app, store } = storeFixture(); const raw = '---\noxill_place: true\ncoordinates: [broken, 0]\n---\nMy text';
+  await app.vault.create('Places/broken.md', raw);
+  await assert.rejects(() => store.toggleStatus('Places/broken.md'), /changedError/);
+  assert.equal(app.vault.contents.get('Places/broken.md'), raw);
+  await assert.rejects(() => store.toggleStatus('Places/missing.md'), /changedError/);
 });

@@ -28,3 +28,28 @@ export class MockVault {
   getResourcePath(file: TFile): string { return `app://local/${file.path}`; }
 }
 export class App { vault = new MockVault(); }
+export const notices: string[] = [];
+export class Notice { constructor(message: string) { notices.push(message); } }
+export const getIconIds = (): string[] => ['bookmark', 'check'];
+export const setIcon = (): void => {};
+export class PluginSettingTab {
+  updates = 0;
+  constructor(public app: unknown, public plugin: unknown) {}
+  update(): void { this.updates++; }
+}
+export class Plugin {
+  storedData: unknown = null;
+  writes: unknown[] = [];
+  tabs: PluginSettingTab[] = [];
+  constructor(public app: unknown) {}
+  async loadData(): Promise<unknown> { return this.storedData; }
+  async saveData(data: unknown): Promise<void> { this.writes.push(structuredClone(data)); }
+  addRibbonIcon(): void {}
+  addCommand(): void {}
+  addSettingTab(tab: PluginSettingTab): void { this.tabs.push(tab); }
+  registerInterval(): void {}
+}
+
+export class Modal { open(): void {} close(): void {} }
+export class Menu {}
+export class Setting {}

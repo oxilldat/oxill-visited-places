@@ -1,4 +1,6 @@
 import { Map as LibreMap, Marker, LngLatBounds } from 'maplibre-gl';
+import { setIcon } from 'obsidian';
+import { normalizeMarkers, type MarkerStyles } from '../core/marker-style';
 import type { Place } from '../core/place';
 import { t } from '../i18n';
 export class PlacesMap {
@@ -8,8 +10,10 @@ export class PlacesMap {
   private fitted = false;
   private places: Place[] = [];
   private selected = '';
+  private pendingFocus: Place | undefined;
   constructor(private el: HTMLElement, private onSelect: (place: Place) => void, private onError: () => void,
-    private onContext?: (coordinates: [number, number], event: MouseEvent) => void) {}
+    private onContext?: (coordinates: [number, number], event: MouseEvent) => void,
+    private styles: () => MarkerStyles = () => normalizeMarkers(null)) {}
   open(dark: boolean): void {
     try {
       this.map = new LibreMap({ container: this.el,
@@ -17,7 +21,7 @@ export class PlacesMap {
         center: [37.62, 55.75], zoom: 3, attributionControl: { compact: true },
       });
       this.map.on('error', () => this.onError());
-      this.map.on('load', () => this.fit());
+      this.map.on('load', () => { if (this.pendingFocus) { const place = this.pendingFocus; this.pendingFocus = undefined; this.focus(place); } else this.fit(); });
       this.map.on('contextmenu', event => {
         event.preventDefault(); event.originalEvent.preventDefault();
         const point = event.lngLat.wrap();
@@ -33,16 +37,22 @@ export class PlacesMap {
     if (!this.map) return;
     for (const place of places) {
       const el = createEl('button'); el.type = 'button';
-      el.className = `oxvp-pin is-${place.status}${place.path === selected ? ' is-selected' : ''}`;
+      const style = this.styles()[place.status];
+      el.className = `oxvp-pin oxvp-color-${style.color} oxvp-ink-${style.ink} is-${place.status}${place.path === selected ? ' is-selected' : ''}`;
       el.setAttribute('aria-label', `${place.name} — ${place.status === 'visited' ? t('Посещено', 'Visited') : t('Хочу посетить', 'Want to visit')}`);
-      el.title = place.name; el.textContent = place.status === 'visited' ? '✓' : '•';
+      el.title = place.name; setIcon(el, style.icon);
       el.onclick = event => { event.stopPropagation(); this.onSelect(place); };
-      const marker = new Marker({ element: el, anchor: 'bottom' }).setLngLat([place.longitude, place.latitude]).addTo(this.map);
+      const marker = new Marker({ element: el, anchor: 'center' }).setLngLat([place.longitude, place.latitude]).addTo(this.map);
       this.markers.set(place.path, marker);
     }
     if (!this.fitted && places.length) { this.fit(); this.fitted = true; }
   }
-  focus(place: Place): void { this.map?.flyTo({ center: [place.longitude, place.latitude], zoom: Math.max(this.map.getZoom(), 12), duration: 450, essential: false }); }
+  reveal(place?: Place): void { this.map?.resize(); if (place) this.focus(place); }
+  focus(place: Place): void {
+    if (!this.map?.isStyleLoaded()) { this.pendingFocus = place; return; }
+    const reduced = this.el.ownerDocument.defaultView?.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.map.flyTo({ center: [place.longitude, place.latitude], zoom: Math.max(this.map.getZoom(), 12), duration: reduced ? 0 : 3800, curve: 1.65, easing: value => value * value * (3 - 2 * value), essential: false });
+  }
   zoom(direction: 1 | -1): void {
     if (direction === 1) this.map?.zoomIn({ duration: 200 });
     else this.map?.zoomOut({ duration: 200 });

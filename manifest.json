@@ -1,7 +1,7 @@
 {
   "id": "oxill-visited-places",
   "name": "Oxill Visited Places",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "minAppVersion": "1.13.1",
   "description": "Save places from Yandex Maps and Google Maps through Oxill Forms and explore your notes on a modal map.",
   "author": "oxill",

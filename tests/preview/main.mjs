@@ -1,5 +1,6 @@
 import 'maplibre-gl/dist/maplibre-gl.css';
 import '../../styles.source.css';
+import { normalizeMarkers } from '../../src/core/marker-style.ts';
 import { App } from './obsidian.mjs';
 import { PlaceStore } from '../../src/place-store.ts';
 import { PlacesModal } from '../../src/ui/places-modal.ts';
@@ -8,6 +9,7 @@ import pushkin from '../fixtures/pushkin.json';
 import hermitage from '../fixtures/hermitage.json';
 const app=new App();const store=new PlaceStore(app,()=> 'Places');
 for(const [index,sample] of [pushkin,hermitage].entries())await store.create({...parseYandexHtml(sample.html,sample.url),status:index?'wish':'visited',category:index?'Музей':'Ресторан',personalNotes:index?'Хочу выделить целый день на посещение.':'Вернуться на завтрак.'});
-const plugin={app,store,settings:{folder:'Places',remotePhotos:true,photoFolder:'Places/Photos'},modal:null};
+if(new URLSearchParams(location.search).has('many'))for(let i=0;i<24;i++)await store.create({provider:'manual',name:'Тестовое место '+(i+1),address:'Длинный адрес для проверки карточек, город и улица '+(i+1),description:'Описание тестового места',latitude:55+i/20,longitude:37+i/20,sourceUrl:'',yandexId:'',photos:i%2?[]:parseYandexHtml(pushkin.html,pushkin.url).photos,status:i%3?'wish':'visited',category:'',visitedOn:'',personalNotes:''});
+const plugin={app,store,settings:{markers:normalizeMarkers(null),folder:'Places',remotePhotos:true,photoFolder:'Places/Photos'},modal:null};
 const modal=new PlacesModal(plugin);plugin.modal=modal;modal.open();
 document.getElementById('preview-theme').onclick=()=>{document.body.classList.toggle('theme-dark');app.workspace.emit('css-change');};

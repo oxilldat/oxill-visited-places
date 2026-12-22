@@ -3,25 +3,41 @@ import type VisitedPlacesPlugin from './main';
 import { safeFolder } from './core/place';
 import { errorText, t } from './i18n';
 import type { Language } from './i18n';
+import { normalizeBindings } from './integrations/saved-forms';
+import type { FormBindings } from './integrations/forms';
+import { FormsConnectorSettings } from './ui/forms-settings';
 import { formsApi } from './integrations/forms';
+import { normalizeMarkers, type MarkerStyles } from './core/marker-style';
+import { MarkerSettings } from './ui/marker-settings';
 import authorAvatar from '../assets/ava.jpg';
-export interface Settings { folder: string; remotePhotos: boolean; photoFolder: string; closeOnOpenNote: boolean; language: Language }
+export interface Settings { folder: string; remotePhotos: boolean; photoFolder: string; closeOnOpenNote: boolean; language: Language; markers: MarkerStyles; formsFolder: string; formBindings: FormBindings }
 export function normalizeSettings(value: unknown): Settings {
   const data = value && typeof value === 'object' ? value as Partial<Settings> : {};
   let folder = 'Places';
   try { if (typeof data.folder === 'string') folder = safeFolder(data.folder); } catch { /* Retain a safe default. */ }
   let photoFolder = `${folder}/Photos`;
   try { if (typeof data.photoFolder === 'string') photoFolder = safeFolder(data.photoFolder); } catch { /* Safe default. */ }
-  return { folder, remotePhotos: data.remotePhotos !== false, photoFolder, closeOnOpenNote: data.closeOnOpenNote !== false, language: data.language === 'ru' || data.language === 'en' ? data.language : 'auto' };
+  return { formsFolder: typeof data.formsFolder === 'string' && data.formsFolder.trim() ? data.formsFolder.trim().slice(0, 100) : 'Oxill Visited Places', formBindings: normalizeBindings(data.formBindings), markers: normalizeMarkers(data.markers), folder, remotePhotos: data.remotePhotos !== false, photoFolder, closeOnOpenNote: data.closeOnOpenNote !== false, language: data.language === 'ru' || data.language === 'en' ? data.language : 'auto' };
 }
 export class PlacesSettingsTab extends PluginSettingTab {
-  constructor(app: App, private plugin: VisitedPlacesPlugin) { super(app, plugin); }
+  private markerEditor = new MarkerSettings();
+  private formsEditor: FormsConnectorSettings;
+  hide(): void { this.markerEditor.close(); }
+  constructor(app: App, private plugin: VisitedPlacesPlugin) { super(app, plugin); this.formsEditor = new FormsConnectorSettings(plugin, () => this.update()); }
   private group(heading: string, items: SettingDefinition[]): SettingDefinitionGroup {
     return { type: 'group', heading, cls: 'oxvp-settings-group', items };
   }
   getSettingDefinitions(): SettingDefinitionItem[] {
     let formsAvailable = false;
-    try { formsApi(this.app); formsAvailable = true; } catch { /* Optional connector. */ }
+    try { const api = formsApi(this.app); formsAvailable = !!api.createForm && !!api.getForm && !!api.listForms; } catch { /* Optional connector. */ }
+    if (!formsAvailable) return [
+      this.group('', [{ name: t('Требуется Oxill Forms', 'Oxill Forms required'), desc: t('Установите и включите Oxill Forms для работы плагина.', 'Install and enable Oxill Forms to use this plugin.'), render: setting => {
+        setting.addButton(button => button.setButtonText(t('Найти в каталоге', 'Find in catalog')).onClick(() => {
+          createEl('a', { href: 'obsidian://show-plugin?id=oxill-forms' }).click();
+        }).buttonEl.addClass('oxvp-catalog-button'));
+      } }]),
+      this.group('', [{ name: t('Зачем нужен Oxill Forms', 'Why Oxill Forms is needed'), desc: t('Oxill Forms открывает формы добавления и редактирования мест: в них вы проверяете название, координаты, описание и фотографии перед сохранением. После установки и включения Forms плагин автоматически создаст четыре служебные формы в отдельной папке Oxill Visited Places. Ничего настраивать вручную не нужно — затем можно открывать карту и добавлять места.', 'Oxill Forms provides the dialogs for adding and editing places, where you review the name, coordinates, description and photos before saving. After you install and enable Forms, four required forms are created automatically in a dedicated Oxill Visited Places folder. No manual setup is needed; you can then open the map and add places.'), render: setting => { setting.settingEl.addClass('oxvp-forms-explanation'); } }]),
+    ];
     return [
       this.group('', [
         { name: t('Язык интерфейса', 'Interface language'), desc: t('Применяется к окну карты и настройкам.', 'Applies to the map window and settings.'), control: { type: 'dropdown', key: 'language', options: { auto: t('Как в Obsidian', 'Same as Obsidian'), ru: 'Русский', en: 'English' } } },
@@ -30,15 +46,17 @@ export class PlacesSettingsTab extends PluginSettingTab {
       this.group(t('Заметки', 'Notes'), [
         this.folderSetting('folder', t('Папка мест', 'Places folder'), t('Новые места сохраняются здесь. Карта читает также подпапки; существующие заметки не перемещаются.', 'New places are saved here. Subfolders are included; existing notes are not moved.')),
       ]),
+      this.group(t('Маркеры статусов', 'Status markers'), (['wish', 'visited'] as const).map(status => ({
+        name: status === 'wish' ? t('Хочу посетить', 'Want to visit') : t('Посещено', 'Visited'),
+        desc: t('Иконка, цвет кружка и цвет иконки для этого статуса.', 'Icon, circle color and icon color for this status.'),
+        render: setting => this.markerEditor.render(setting, this.plugin.settings.markers[status], async () => { await this.plugin.saveSettings(); this.update(); }),
+      }))),
       this.group(t('Фотографии', 'Photos'), [
         this.folderSetting('photoFolder', t('Папка фотографий', 'Photo folder'), t('Для своих фотографий и снимков, сохранённых из карточки.', 'For your uploads and photos saved from place details.')),
         { name: t('Показывать фото из интернета', 'Show online photos'), desc: t('Загружать фото Яндекса и Google при просмотре карточки. Фото в хранилище показываются всегда.', 'Load Yandex and Google photos when viewing a place. Vault photos are always shown.'), control: { type: 'toggle', key: 'remotePhotos' } },
       ]),
       { type: 'group', cls: 'oxvp-author-group', items: [this.authorCard()] },
-      { type: 'group', cls: 'oxvp-settings-group', items: [{
-        name: 'Oxill Forms',
-        desc: formsAvailable ? t('Подключён · добавление и редактирование доступны.', 'Connected · adding and editing are available.') : t('Не подключён · включите Oxill Forms 0.2.4+ для добавления и редактирования.', 'Not connected · enable Oxill Forms 0.2.4+ to add and edit places.'),
-      },
+      { type: 'group', heading: 'Oxill Forms', cls: 'oxvp-settings-group', items: [...this.formsEditor.definitions(),
       {
         name: '', searchable: false,
         render: setting => {
@@ -46,7 +64,7 @@ export class PlacesSettingsTab extends PluginSettingTab {
           const details = setting.settingEl.createEl('details');
           details.createEl('summary', { text: t('О коннекторах', 'About connectors') });
           const entries: [string, string][] = [
-            ['Oxill Forms', t('Открывает временные формы добавления и редактирования. Ваши сохранённые формы не изменяются.', 'Opens temporary forms for adding and editing. Your saved forms are not modified.')],
+            ['Oxill Forms', t('Автоматически создаёт служебные формы в отдельной папке и использует их для добавления и редактирования мест.', 'Automatically creates required forms in a dedicated folder and uses them to add and edit places.')],
             [t('Яндекс Карты', 'Yandex Maps'), t('Импорт без API-ключа. Яндекс получает ссылку карточки; фото загружаются с avatars.mds.yandex.net. При ограничении доступа добавьте точку вручную.', 'Import without an API key. Yandex receives the card URL; photos load from avatars.mds.yandex.net. If access is restricted, add the point manually.')],
             ['Google Maps', t('Импорт без API-ключа. Google получает ссылку места; фото загружаются с googleusercontent.com. Недостающие сведения можно дополнить в форме.', 'Import without an API key. Google receives the place URL; photos load from googleusercontent.com. Missing details can be filled in the form.')],
             ['OpenFreeMap', t('Подложка загружается из интернета: провайдер получает запросы просматриваемых областей. Заметки и список доступны без подложки. Плагин Maps не требуется.', 'The background loads online: the provider receives requests for viewed areas. Notes and the list work without a background. The Maps plugin is not required.')],

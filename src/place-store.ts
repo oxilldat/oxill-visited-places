@@ -90,6 +90,17 @@ export class PlaceStore {
     });
     return this.read(path);
   }
+  async toggleStatus(path: string): Promise<Place> {
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof TFile)) throw new PlaceError('changedError');
+    await this.app.vault.process(file, raw => {
+      const note = splitNote(raw); const current = fromFrontmatter(path, note.fm);
+      if (!current) throw new PlaceError('changedError');
+      const status = current.status === 'visited' ? 'wish' : 'visited';
+      return `---\n${stringifyYaml({ ...note.fm, place_status: status })}---\n${note.body}`;
+    });
+    return this.read(path);
+  }
   async createBase(): Promise<TFile> {
     const folder = await this.ensureFolder();
     let path = `${folder}/Places.base`;

@@ -1,5 +1,7 @@
 import { parse, stringify } from 'yaml';
 import sample from '../fixtures/park.json';
+import pushkin from '../fixtures/pushkin.json';
+import hermitage from '../fixtures/hermitage.json';
 import googleSample from '../fixtures/google-british-museum.json';
 export const parseYaml = parse, stringifyYaml = stringify;
 export const normalizePath = path => path.replace(/\\/g, '/');
@@ -17,11 +19,16 @@ function make(tag, opts = {}) {
   for (const k of ['type','placeholder','href']) if (opts[k]) el.setAttribute(k,opts[k]);
   return el;
 }
+globalThis.createEl = make;
+globalThis.createSvg = (tag,opts={})=>{const el=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [key,value]of Object.entries(opts.attr??{}))el.setAttribute(key,value);return el;};
+export const getIconIds = ()=>['lucide-bookmark','lucide-check','lucide-camera','lucide-plane','lucide-star','lucide-map-pin'];
 HTMLElement.prototype.createEl = function(tag, opts) { const el=make(tag,opts); this.append(el); return el; };
 HTMLElement.prototype.createDiv = function(opts) { return this.createEl('div',opts); };
 HTMLElement.prototype.createSpan = function(opts) { return this.createEl('span',opts); };
+HTMLElement.prototype.appendText = function(text) { this.append(document.createTextNode(text)); };
 HTMLElement.prototype.empty = function() { this.replaceChildren(); };
 HTMLElement.prototype.addClass = function(...cls) { this.classList.add(...cls); };
+HTMLElement.prototype.setCssStyles = function(styles) { Object.assign(this.style,styles); };
 HTMLElement.prototype.setText = function(text) { this.textContent=text; };
 export class Component {
   refs=[]; load() {} registerEvent(ref) { this.refs.push(ref); } unload() { this.refs.forEach(r=>r?.()); }
@@ -37,8 +44,8 @@ export class Modal {
   close() { this.onClose?.(); this.container.remove(); }
 }
 export class Notice { constructor(text) { document.getElementById('preview-notice').textContent=text; } }
-export function setIcon(el,icon) { el.textContent=({x:'×',plus:'+',minus:'−'})[icon]??'⌖'; }
-export const requestUrl = async ({url}) => {const text=/google\.com\/maps\/preview\/place/.test(url)?googleSample.details:/google|goo\.gl/.test(url)?googleSample.html:sample.html;return {status:200,text,arrayBuffer:new TextEncoder().encode(text).buffer};};
+export function setIcon(el,icon) { el.textContent=({x:'×',plus:'+',minus:'−',download:'↓','chevron-left':'‹','chevron-right':'›','layout-grid':'▦',map:'▧','circle-check':'✓','triangle-alert':'⚠','circle-alert':'!','loader-circle':'◌',info:'ⓘ'})[icon]??'⌖'; }
+export const requestUrl = async ({url}) => {if(url.includes('999991'))return {status:404,text:'',arrayBuffer:new ArrayBuffer(0)};const text=/google\.com\/maps\/preview\/place/.test(url)?googleSample.details:/google|goo\.gl/.test(url)?googleSample.html:url.includes('1018907821')?pushkin.html:url.includes('1057721048')?hermitage.html:sample.html;return {status:200,text,arrayBuffer:new TextEncoder().encode(text).buffer};};
 export class Menu {
   items=[];
   addItem(callback){const item={};const builder={setTitle:text=>{item.title=text;return builder;},setIcon:()=>builder,onClick:fn=>{item.action=fn;return builder;}};callback(builder);this.items.push(item);return this;}
@@ -65,7 +72,7 @@ class Vault extends Events {
 }
 export class App {
   vault=new Vault(); workspace=new Events(); plugins={plugins:{'oxill-forms':{api:{openForm:(...args)=>this.form(...args)}}}};
-  constructor(){this.workspace.openLinkText=async path=>{document.getElementById('preview-note').textContent=this.vault.contents.get(path)??path;};this.workspace.getLeaf=()=>({openFile:async f=>this.workspace.openLinkText(f.path)});}
+  constructor(){this.savedForms=[];const api=this.plugins.plugins['oxill-forms'].api;api.listForms=()=>this.savedForms.map(f=>f.name);api.getForm=name=>this.savedForms.find(f=>f.name===name);api.listFormFolders=()=>[...new Set(this.savedForms.map(f=>f.folder||''))];api.createForm=async form=>{if(api.getForm(form.name))throw Error('Conflict');this.savedForms.push(structuredClone(form));};api.moveForm=async(name,folder)=>{const f=api.getForm(name);if(!f)throw Error('Missing');f.folder=folder;};this.workspace.openLinkText=async path=>{document.getElementById('preview-note').textContent=this.vault.contents.get(path)??path;};this.workspace.getLeaf=()=>({openFile:async f=>this.workspace.openLinkText(f.path)});}
   isDarkMode(){return document.body.classList.contains('theme-dark');}
   form(definition,options={}){
     return new Promise(resolve=>{
@@ -90,9 +97,20 @@ export class PluginSettingTab {
   update(){this.display();}
   display(){this.containerEl.empty();for(const group of this.getSettingDefinitions()){
     const el=this.containerEl.createDiv('setting-group '+(group.cls||''));el.createEl('h3',{text:group.heading});const items=el.createDiv('setting-items');
-    for(const def of group.items){const row=items.createDiv('setting-item');const info=row.createDiv('setting-item-info');info.createDiv({cls:'setting-item-name',text:def.name});const descEl=info.createDiv({cls:'setting-item-description',text:def.desc||''});const controls=row.createDiv('setting-item-control');
+    for(const def of (group.items??[group])){const row=items.createDiv('setting-item');const info=row.createDiv('setting-item-info');info.createDiv({cls:'setting-item-name',text:def.name});const descEl=info.createDiv({cls:'setting-item-description',text:def.desc||''});const controls=row.createDiv('setting-item-control');
       if(def.control){const c=def.control;const input=controls.createEl(c.type==='dropdown'?'select':'input');if(c.type==='dropdown')for(const [value,text]of Object.entries(c.options))input.createEl('option',{text,attr:{value}});else input.type='checkbox';input.setAttribute('aria-label',def.name);const value=this.getControlValue(c.key);if(c.type==='toggle')input.checked=value;else input.value=value;input.onchange=()=>this.setControlValue(c.key,c.type==='toggle'?input.checked:input.value);}
-      if(def.render)def.render({descEl,addText:fn=>{const inputEl=controls.createEl('input');const control={inputEl,setPlaceholder(v){inputEl.placeholder=v;return this;},setValue(v){inputEl.value=v;return this;},getValue(){return inputEl.value;},onChange(fn){inputEl.oninput=()=>fn(inputEl.value);return this;}};fn(control);}});
+      const setting={settingEl:row,controlEl:controls,descEl};
+      setting.addText=fn=>{const inputEl=controls.createEl('input');fn({inputEl,setPlaceholder(v){inputEl.placeholder=v;return this;},setValue(v){inputEl.value=v;return this;},getValue(){return inputEl.value;},onChange(fn){inputEl.oninput=()=>fn(inputEl.value);return this;}});return setting;};
+      setting.addToggle=fn=>{const input=controls.createEl('input',{type:'checkbox'});fn({setDisabled(v){input.disabled=v;return this;},setValue(v){input.checked=v;return this;},onChange(f){input.onchange=()=>f(input.checked);return this;}});return setting;};
+      setting.addDropdown=fn=>{const selectEl=controls.createEl('select');fn({selectEl,addOption(value,label){selectEl.createEl('option',{text:label,attr:{value}});return this;},setValue(v){selectEl.value=v;return this;},onChange(f){selectEl.onchange=()=>f(selectEl.value);return this;}});return setting;};
+      setting.addButton=fn=>{const el=controls.createEl('button');fn({buttonEl:el,setButtonText(v){el.textContent=v;return this;},setTooltip(v){el.title=v;return this;},setDisabled(v){el.disabled=v;return this;},onClick(f){el.onclick=f;return this;}});return setting;};
+      if(def.render)def.render(setting);
     }
   }}
+}
+
+export class Setting {
+  constructor(parent){this.settingEl=parent.createDiv('setting-item');this.nameEl=this.settingEl.createDiv('setting-item-name');}
+  setName(text){this.nameEl.textContent=text;return this;}
+  setHeading(){this.settingEl.classList.add('setting-item-heading');return this;}
 }
