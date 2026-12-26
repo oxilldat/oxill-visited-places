@@ -327,3 +327,33 @@ test('quick status toggle refuses invalid notes without writing them', async () 
   assert.equal(app.vault.contents.get('Places/broken.md'), raw);
   await assert.rejects(() => store.toggleStatus('Places/missing.md'), /changedError/);
 });
+
+import { importLanguage, setLanguage } from '../src/i18n';
+import { googleLanguageUrl } from '../src/integrations/google';
+import { yandexLanguageUrl } from '../src/integrations/yandex';
+test('import locale follows explicit UI language and auto without rewriting inputs', () => {
+  setLanguage('en'); assert.equal(importLanguage(), 'en'); setLanguage('ru'); assert.equal(importLanguage(), 'ru');
+  setLanguage('auto'); assert.equal(importLanguage(), 'ru');
+  setMockLanguage('en-GB'); assert.equal(importLanguage(), 'en'); setMockLanguage('de'); assert.equal(importLanguage(), 'en'); setMockLanguage('ru-RU'); assert.equal(importLanguage(), 'ru'); setMockLanguage('ru');
+});
+test('provider request locale replaces conflicting query and preserves place identity', () => {
+ const input='https://www.google.com/maps/place/Park/?ftid=0x1:0x2&hl=ru';
+ const url=new URL(googleLanguageUrl(input,'en')); assert.equal(url.searchParams.get('hl'),'en'); assert.equal(url.searchParams.get('ftid'),'0x1:0x2'); assert.equal(url.searchParams.getAll('hl').length,1);
+ const y=new URL(yandexLanguageUrl('https://yandex.ru/maps/org/park/123/?lang=ru_RU','en')); assert.equal(y.hostname,'yandex.com');assert.equal(y.searchParams.get('lang'),'en_US');assert.equal(y.pathname,'/maps/org/park/123/');
+ assert.equal(new URL(yandexLanguageUrl(y.href,'ru')).hostname,'yandex.ru');
+});
+
+import { setMockLanguage, setRequestHandler } from './obsidian-mock';
+import { importGoogle } from '../src/integrations/google';
+test('short Google redirects are reopened in the selected locale on every request', async () => {
+ const fixture=JSON.parse(readFileSync('tests/fixtures/google-british-museum.json','utf8')); const calls: { url: string; headers?: Record<string,string> }[]=[];
+ const oldWindow=globalThis.window; globalThis.window={setTimeout,clearTimeout} as unknown as Window & typeof globalThis;
+ setLanguage('en'); setRequestHandler(async request=>{calls.push(request); const text=request.url.includes('/preview/place')?fixture.details:fixture.html;return {status:200,text,arrayBuffer:new ArrayBuffer(text.length)};});
+ try { const place=await importGoogle(fixture.url);assert.equal(calls.length,3); assert.ok(calls[1]!.url.includes('hl=en'));assert.ok(calls[1]!.url.includes('!16zL20vMDFoYjM')); assert.ok(decodeURIComponent(calls[1]!.url).includes('0x48761b323093d307:0x2fb199016d5642a7')); assert.equal(new URL(calls[2]!.url).searchParams.get('hl'),'en');assert.ok(calls.every(call=>call.headers?.['Accept-Language']?.startsWith('en')));assert.equal(place.latitude,51.5194133); }finally{setRequestHandler(undefined);setLanguage('auto');globalThis.window=oldWindow;}
+});
+
+test('localized Google import keeps missing provider fields empty and never invents text', async () => {
+ const fixture=JSON.parse(readFileSync('tests/fixtures/google-british-museum.json','utf8')); const oldWindow=globalThis.window;globalThis.window={setTimeout,clearTimeout} as unknown as Window & typeof globalThis;
+ setLanguage('en'); setRequestHandler(async request=>{const text=request.url.includes('/preview/place')?'not-json':fixture.html;return {status:200,text,arrayBuffer:new ArrayBuffer(text.length)}});
+ try{const place=await importGoogle(fixture.url);assert.equal(place.description,'');assert.equal(place.category,'');assert.equal(place.address,'');assert.equal(place.latitude,51.5194133)}finally{setRequestHandler(undefined);setLanguage('auto');globalThis.window=oldWindow}
+});

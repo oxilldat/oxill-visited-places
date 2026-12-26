@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.0
+
+- Official stable release: the first stable stage after the 0.x beta series.
+- Import requests now follow the selected interface language (English, Russian, or Obsidian language in Auto mode).
+- Google Maps short links preserve the exact place identity when reopening the localized card and loading its details.
+- Yandex Maps requests use the matching language and domain; unavailable translations remain editable empty fields.
+- Existing notes and manually entered data are unchanged.
+- Added regression coverage for locale selection, short-link requests and incomplete provider responses.
+
 ## 0.3.0
 
 - Карта и библиотека карточек с общими фильтрами и восстановлением прокрутки.

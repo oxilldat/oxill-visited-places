@@ -2,8 +2,12 @@ import { parse, stringify } from 'yaml';
 export const parseYaml = parse;
 export const stringifyYaml = stringify;
 export const normalizePath = (path: string) => path.replace(/\\/g, '/');
-export const getLanguage = () => 'ru';
-export const requestUrl = async (): Promise<never> => { throw new Error('Network requests are disabled in unit tests'); };
+let mockLanguage = 'ru';
+export const getLanguage = () => mockLanguage;
+export function setMockLanguage(value: string): void { mockLanguage = value; }
+export let requestHandler: ((request: { url: string; headers?: Record<string, string> }) => Promise<unknown>) | undefined;
+export function setRequestHandler(handler: typeof requestHandler): void { requestHandler = handler; }
+export const requestUrl = async (request: { url: string; headers?: Record<string, string> }): Promise<unknown> => { if (requestHandler) return requestHandler(request); throw new Error('Network requests are disabled in unit tests'); };
 export class TFile { extension = 'md'; constructor(public path: string) {} }
 export class TFolder { constructor(public path: string) {} }
 export function getFrontMatterInfo(raw: string): { exists: boolean; frontmatter: string; contentStart: number } {

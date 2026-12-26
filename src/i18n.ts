@@ -2,6 +2,7 @@ import { getLanguage } from 'obsidian';
 export type Language = 'auto' | 'ru' | 'en';
 let language: Language = 'auto';
 export function setLanguage(value: Language): void { language = value; }
+export function importLanguage(): 'ru' | 'en' { return (language === 'auto' ? getLanguage() : language).toLowerCase().startsWith('ru') ? 'ru' : 'en'; }
 export const t = (ru: string, en: string): string => (language === 'auto' ? getLanguage() : language).startsWith('ru') ? ru : en;
 export function errorText(error: unknown): string {
   const code = error instanceof Error ? error.message : '';
