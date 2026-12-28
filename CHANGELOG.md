@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.1
+
+- Defer map-engine initialization until the places window is first opened.
+- Read the configured places subtree and cache parsed notes; unrelated vault events no longer refresh the collection.
+- Reuse markers and library cards instead of recreating them on selection; skip updates to the hidden map.
+- Preserve custom marker styles when the theme changes.
+- Stop form setup between asynchronous operations after unload and restrict legacy renames to compatible linked forms.
+- Release the note cache when closing the window and stop cancelled scans between batches.
+
 ## 1.0.0
 
 - Official stable release: the first stable stage after the 0.x beta series.

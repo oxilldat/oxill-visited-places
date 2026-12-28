@@ -1,4 +1,4 @@
-import { Component, Menu, Modal, Notice, setIcon } from 'obsidian';
+import { Component, Menu, Modal, Notice, setIcon, type TAbstractFile } from 'obsidian';
 import type VisitedPlacesPlugin from '../main';
 import { PlaceError, randomPlace, sameSource, matchesPlace, type Place, type PlaceDraft, type PlaceFilter } from '../core/place';
 import { yandexLink } from '../core/yandex';
@@ -45,7 +45,7 @@ export class PlacesModal extends Modal {
   constructor(private plugin: VisitedPlacesPlugin) { super(plugin.app); }
   onOpen(): void {
     try { formsApi(this.app); } catch { new Notice(errorText(new PlaceError('formsError'))); this.close(); return; }
-    this.closed = false; this.lifecycle.load(); this.modalEl.addClass('oxvp-modal');
+    this.closed = false; this.plugin.store.invalidate(); this.lifecycle.load(); this.modalEl.addClass('oxvp-modal');
     this.setTitle(t('Мои места', 'My places')); this.contentEl.addClass('oxvp-root');
     const toolbar = this.contentEl.createDiv('oxvp-toolbar');
     const search = toolbar.createEl('input', { type: 'search', placeholder: t('Найти среди моих мест', 'Search my places') });
@@ -88,15 +88,15 @@ export class PlacesModal extends Modal {
     this.detailEl = workspace.createEl('aside', { cls: 'oxvp-detail' }); this.detailEl.setAttribute('aria-label', t('Карточка места', 'Place details'));
     const footer = this.contentEl.createDiv('oxvp-footer'); this.countEl = footer.createSpan();
 
-    this.lifecycle.registerEvent(this.app.vault.on('modify', () => this.scheduleRefresh()));
-    this.lifecycle.registerEvent(this.app.vault.on('create', () => this.scheduleRefresh()));
-    this.lifecycle.registerEvent(this.app.vault.on('delete', () => this.scheduleRefresh()));
-    this.lifecycle.registerEvent(this.app.vault.on('rename', () => this.scheduleRefresh()));
+    this.lifecycle.registerEvent(this.app.vault.on('modify', file => { if (this.plugin.store.invalidate(file.path)) this.scheduleRefresh(); }));
+    this.lifecycle.registerEvent(this.app.vault.on('create', file => { if (this.plugin.store.invalidate(file.path)) this.scheduleRefresh(); }));
+    this.lifecycle.registerEvent(this.app.vault.on('delete', file => { if (this.plugin.store.invalidate(file.path)) this.scheduleRefresh(); }));
+    this.lifecycle.registerEvent(this.app.vault.on('rename', (file: TAbstractFile, oldPath: string) => { if (this.plugin.store.invalidate(file.path, oldPath)) this.scheduleRefresh(); }));
     this.map.open(this.app.isDarkMode());
     this.lifecycle.registerEvent(this.app.workspace.on('css-change', () => {
       this.map?.destroy(); this.map = new PlacesMap(this.mapEl, place => this.select(place), () => {
         mapMessage.setText(t('Подложка недоступна. Места доступны в библиотеке.', 'Map background unavailable. Places are available in the library.'));
-      }, (coordinates, event) => this.showMapMenu(coordinates, event)); this.map.open(this.app.isDarkMode()); this.render();
+      }, (coordinates, event) => this.showMapMenu(coordinates, event), () => this.plugin.settings.markers); this.map.open(this.app.isDarkMode()); this.render();
     }));
     void this.refresh();
   }
@@ -108,7 +108,7 @@ export class PlacesModal extends Modal {
   async refresh(): Promise<void> {
     const revision = ++this.revision;
     try {
-      const result = await this.plugin.store.list();
+      const result = await this.plugin.store.list(() => !this.closed && revision === this.revision);
       if (this.closed || revision !== this.revision) return;
       this.places = result.places;
       if (!this.initialCardChosen) { this.initialCardChosen = true; this.selected = randomPlace(this.places); this.photoIndex = 0; }
@@ -122,7 +122,7 @@ export class PlacesModal extends Modal {
     if (!visible.some(p => p.path === this.selected)) this.selected = '';
     for (const button of this.filters) button.setAttribute('aria-pressed', String(button.dataset.filter === this.filter));
     this.countEl.setText(t(`Мест: ${visible.length} из ${this.places.length}`, `Places: ${visible.length} of ${this.places.length}`));
-    this.map?.render(visible, this.selected);
+    if (this.mode === 'map') this.map?.render(visible, this.selected);
     if (this.mode === 'library') this.library.render(visible, this.places.length, this.selected, this.plugin.settings.remotePhotos);
     for (const button of this.modes) button.setAttribute('aria-pressed', String(button.dataset.mode === this.mode));
     this.renderDetail();
@@ -288,7 +288,7 @@ export class PlacesModal extends Modal {
     await this.refresh(); this.setMode('map', saved); new Notice(t('Место сохранено в заметку', 'Place saved as a note')); return true;
   }
   onClose(): void {
-    this.closed = true; this.revision++;
+    this.closed = true; this.revision++; this.plugin.store.invalidate();
     if (this.refreshTimer) window.clearTimeout(this.refreshTimer);
     if (this.focusFrame) this.mapEl.ownerDocument.defaultView?.cancelAnimationFrame(this.focusFrame);
     if (this.travelTimer !== undefined) window.clearTimeout(this.travelTimer);

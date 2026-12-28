@@ -33,16 +33,21 @@ export class PlacesMap {
   }
   render(places: Place[], selected: string): void {
     this.places = places; this.selected = selected;
-    for (const marker of this.markers.values()) marker.remove(); this.markers.clear();
+    const paths = new Set(places.map(place => place.path));
+    for (const [path, marker] of this.markers) if (!paths.has(path)) { marker.remove(); this.markers.delete(path); }
     if (!this.map) return;
     for (const place of places) {
-      const el = createEl('button'); el.type = 'button';
+      const existing = this.markers.get(place.path);
+      const el = existing?.getElement() ?? createEl('button'); el.setAttribute('type', 'button');
       const style = this.styles()[place.status];
       el.className = `oxvp-pin oxvp-color-${style.color} oxvp-ink-${style.ink} is-${place.status}${place.path === selected ? ' is-selected' : ''}`;
       el.setAttribute('aria-label', `${place.name} — ${place.status === 'visited' ? t('Посещено', 'Visited') : t('Хочу посетить', 'Want to visit')}`);
-      el.title = place.name; setIcon(el, style.icon);
+      el.title = place.name;
+      if (el.dataset.icon !== style.icon) { setIcon(el, style.icon); el.dataset.icon = style.icon; }
       el.onclick = event => { event.stopPropagation(); this.onSelect(place); };
-      const marker = new Marker({ element: el, anchor: 'center' }).setLngLat([place.longitude, place.latitude]).addTo(this.map);
+      const marker = existing ?? new Marker({ element: el, anchor: 'center' }).setLngLat([place.longitude, place.latitude]).addTo(this.map);
+      const point = marker.getLngLat();
+      if (!existing || point.lng !== place.longitude || point.lat !== place.latitude) marker.setLngLat([place.longitude, place.latitude]);
       this.markers.set(place.path, marker);
     }
     if (!this.fitted && places.length) { this.fit(); this.fitted = true; }

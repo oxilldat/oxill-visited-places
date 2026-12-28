@@ -9,7 +9,7 @@ export let requestHandler: ((request: { url: string; headers?: Record<string, st
 export function setRequestHandler(handler: typeof requestHandler): void { requestHandler = handler; }
 export const requestUrl = async (request: { url: string; headers?: Record<string, string> }): Promise<unknown> => { if (requestHandler) return requestHandler(request); throw new Error('Network requests are disabled in unit tests'); };
 export class TFile { extension = 'md'; constructor(public path: string) {} }
-export class TFolder { constructor(public path: string) {} }
+export class TFolder { children: (TFile | TFolder)[] = []; constructor(public path: string) {} }
 export function getFrontMatterInfo(raw: string): { exists: boolean; frontmatter: string; contentStart: number } {
   const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
   return { exists: !!match, frontmatter: match?.[1] ?? '', contentStart: match?.[0].length ?? 0 };
@@ -19,7 +19,7 @@ export class MockVault {
   contents = new Map<string, string>();
   binaries = new Map<string, ArrayBuffer>();
   getMarkdownFiles(): TFile[] { return [...this.files.values()].filter((f): f is TFile => f instanceof TFile && f.path.endsWith('.md')); }
-  getAbstractFileByPath(path: string): TFile | TFolder | null { return this.files.get(path) ?? null; }
+  getAbstractFileByPath(path: string): TFile | TFolder | null { for (const file of this.files.values()) if (file instanceof TFolder) file.children = [...this.files.values()].filter(child => child.path.startsWith(file.path + '/') && !child.path.slice(file.path.length + 1).includes('/')); return this.files.get(path) ?? null; }
   async createFolder(path: string): Promise<void> { this.files.set(path, new TFolder(path)); }
   async create(path: string, raw: string): Promise<TFile> {
     if (this.files.has(path)) throw new Error('Already exists');
@@ -49,7 +49,8 @@ export class Plugin {
   async loadData(): Promise<unknown> { return this.storedData; }
   async saveData(data: unknown): Promise<void> { this.writes.push(structuredClone(data)); }
   addRibbonIcon(): void {}
-  addCommand(): void {}
+  commands: { id: string; callback: () => unknown }[] = [];
+  addCommand(command: { id: string; callback: () => unknown }): void { this.commands.push(command); }
   addSettingTab(tab: PluginSettingTab): void { this.tabs.push(tab); }
   registerInterval(): void {}
 }

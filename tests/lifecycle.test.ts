@@ -72,3 +72,21 @@ test('an unload before layout readiness must not create forms later', async () =
     await new Promise(resolve => setImmediate(resolve)); assert.equal(forms.forms.length, 0);
   } finally { f.dispose(); }
 });
+
+test('unload during initialization prevents later form creation and settings writes', async () => {
+ const f=fixture();const forms=apiFixture();let release!:()=>void;const gate=new Promise<void>(resolve=>{release=resolve});
+ forms.api.createForm=async form=>{forms.forms.push(structuredClone(form));await gate};
+ try{f.app.plugins.plugins['oxill-forms']={api:forms.api};await f.plugin.onload();f.ready();const pending=f.plugin.syncForms();
+ await new Promise(resolve=>setImmediate(resolve));f.plugin.onunload();release();await pending;assert.equal(forms.forms.length,1);assert.equal(f.runtime.writes.length,0);
+ }finally{release();f.dispose()}
+});
+
+test('registered Open places map command opens exactly one modal', async () => {
+ const f=fixture();const forms=apiFixture();try {
+ f.app.plugins.plugins['oxill-forms']={api:forms.api};await f.plugin.onload();await f.plugin.syncForms();
+ const runtime=f.plugin as unknown as {commands:{id:string;callback:()=>unknown}[]};const command=runtime.commands.find(command=>command.id==='open-places');assert.ok(command);
+ const before=PlacesModal.opens;command.callback();command.callback();
+ for(let n=0;n<10&&!f.plugin.modal;n++)await new Promise(resolve=>setImmediate(resolve));
+ assert.ok(f.plugin.modal);assert.equal(PlacesModal.opens,before+1);
+ }finally{f.dispose()}
+});

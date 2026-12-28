@@ -8,6 +8,21 @@ export function splitNote(raw: string): { fm: Record<string, unknown>; body: str
   return { fm: value as Record<string, unknown>, body: raw.slice(info.contentStart) };
 }
 export class PlaceStore {
+  private cachedFolder = '';
+  private cache = new Map<string, Promise<{ place: Place | null; invalid: number }>>();
+  invalidate(path?: string, oldPath?: string): boolean {
+    const folder = safeFolder(this.folder());
+    if (!path) { this.cache.clear(); this.cachedFolder = folder; return true; }
+    let affected = false;
+    for (const value of [path, oldPath]) {
+      if (!value) continue;
+      if (!(value === folder || value.startsWith(folder + '/') || folder.startsWith(value + '/'))) continue;
+      affected = true;
+      if (this.cache.delete(value)) continue;
+      for (const key of this.cache.keys()) if (key === value || key.startsWith(value + '/')) this.cache.delete(key);
+    }
+    return affected;
+  }
   constructor(private app: App, private folder: () => string) {}
   private async ensureFolder(): Promise<string> {
     const folder = safeFolder(this.folder());
@@ -22,19 +37,42 @@ export class PlaceStore {
   }
   private files(): TFile[] {
     const folder = safeFolder(this.folder());
-    return this.app.vault.getMarkdownFiles().filter(file => file.path.startsWith(`${folder}/`));
+    const root = this.app.vault.getAbstractFileByPath(folder);
+    if (root instanceof TFolder) {
+      const files: TFile[] = []; const pending = [root];
+      while (pending.length) for (const child of pending.pop()!.children) {
+        if (child instanceof TFolder) pending.push(child);
+        else if (child instanceof TFile && child.extension === 'md') files.push(child);
+      }
+      return files;
+    }
+    return this.app.vault.getMarkdownFiles().filter(file => file.path.startsWith(folder + '/'));
   }
-  async list(): Promise<{ places: Place[]; invalid: number }> {
-    const files = this.files(); const places: Place[] = []; let invalid = 0;
+  async list(active: () => boolean = () => true): Promise<{ places: Place[]; invalid: number }> {
+    const folder = safeFolder(this.folder());
+    if (folder !== this.cachedFolder) this.invalidate();
+    const files = this.files();
+    const paths = new Set(files.map(file => file.path));
+    for (const key of this.cache.keys()) if (!paths.has(key)) this.cache.delete(key);
+    const places: Place[] = []; let invalid = 0;
     // Bounded batches avoid opening the entire vault at once.
-    for (let offset = 0; offset < files.length; offset += 20) {
+    for (let offset = 0; offset < files.length && active(); offset += 20) {
       await Promise.all(files.slice(offset, offset + 20).map(async file => {
-        try {
-          const note = splitNote(await this.app.vault.cachedRead(file));
-          const place = fromFrontmatter(file.path, note.fm);
-          if (place) { place.personalNotes = note.body; places.push(place); }
-          else if (note.fm.oxill_place === true) invalid++;
-        } catch { invalid++; }
+        let entry = this.cache.get(file.path);
+        if (!entry) {
+          entry = (async () => {
+            try {
+              const note = splitNote(await this.app.vault.cachedRead(file));
+              const place = fromFrontmatter(file.path, note.fm);
+              if (place) place.personalNotes = note.body;
+              return { place, invalid: !place && note.fm.oxill_place === true ? 1 : 0 };
+            } catch { return { place: null, invalid: 1 }; }
+          })();
+          this.cache.set(file.path, entry);
+        }
+        const result = await entry;
+        if (result.place) places.push(result.place);
+        invalid += result.invalid;
       }));
     }
     return { places: places.sort((a, b) => a.name.localeCompare(b.name)), invalid };
@@ -68,9 +106,11 @@ export class PlaceStore {
       const merged = { ...note.fm, ...frontmatterFor(draft) };
       return `---\n${stringifyYaml(merged)}---\n${draft.personalNotes}`;
     });
+    this.invalidate(file.path);
     return { ...draft, path: file.path };
   }
   async read(path: string): Promise<Place> {
+    this.invalidate(path);
     const file = this.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile)) throw new Error('Missing file');
     const note = splitNote(await this.app.vault.read(file));

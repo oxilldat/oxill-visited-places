@@ -275,9 +275,9 @@ test('legacy dashed form IDs migrate without changing fields and bindings follow
   forms.push({ ...formDefinition('place', 'Photos'), name: 'visited-place', folder: 'Legacy' });
   const fields = forms.map(form => JSON.stringify(form.fields));
   await migrateFormNames(app, bindings, async () => {});
-  assert.equal(forms.length, 5); assert.ok(forms.every(form => /^[A-Za-z]+$/.test(form.name)));
+  assert.equal(forms.length, 5); assert.ok(forms.slice(0, 4).every(form => /^[A-Za-z]+$/.test(form.name)));
   assert.deepEqual(forms.map(form => JSON.stringify(form.fields)), fields);
-  assert.equal(bindings.place, 'oxvpPlace'); assert.ok(forms.some(form => form.name === 'visitedPlace'));
+  assert.equal(bindings.place, 'oxvpPlace'); assert.ok(forms.some(form => form.name === 'visited-place'));
   await migrateFormNames(app, bindings, async () => {}); assert.equal(forms.length, 5);
 });
 test('catalog Forms 0.2.4 compatibility: auto-create, move and rename preserve unrelated data', async () => {
@@ -356,4 +356,27 @@ test('localized Google import keeps missing provider fields empty and never inve
  const fixture=JSON.parse(readFileSync('tests/fixtures/google-british-museum.json','utf8')); const oldWindow=globalThis.window;globalThis.window={setTimeout,clearTimeout} as unknown as Window & typeof globalThis;
  setLanguage('en'); setRequestHandler(async request=>{const text=request.url.includes('/preview/place')?'not-json':fixture.html;return {status:200,text,arrayBuffer:new ArrayBuffer(text.length)}});
  try{const place=await importGoogle(fixture.url);assert.equal(place.description,'');assert.equal(place.category,'');assert.equal(place.address,'');assert.equal(place.latitude,51.5194133)}finally{setRequestHandler(undefined);setLanguage('auto');globalThis.window=oldWindow}
+});
+
+test('index reads only changed places and ignores unrelated changes', async () => {
+ const app=new MockApp();let reads=0;const original=app.vault.cachedRead.bind(app.vault);app.vault.cachedRead=async file=>{reads++;return original(file)};
+ for(let i=0;i<100;i++)await app.vault.create('Places/'+i+'.md','---\n'+stringify(frontmatterFor({...draft(),name:'Place '+i}))+'---\nDemo');
+ const store=new PlaceStore(app as unknown as App,()=> 'Places');assert.equal((await store.list()).places.length,100);assert.equal(reads,100);
+ assert.equal(store.invalidate('Other/note.md'),false);await store.list();assert.equal(reads,100);
+ store.invalidate('Places/1.md');await store.list();assert.equal(reads,101);
+ assert.equal(store.invalidate('Archive/1.md','Places/1.md'),true);app.vault.files.delete('Places/1.md');assert.equal((await store.list()).places.length,99);
+ assert.equal(store.invalidate('Elsewhere','Places'),true);
+});
+test('cancelled form initialization stops after an in-flight create and does not persist bindings', async () => {
+ const {app,forms}=connectorFixture();const bindings=emptyBindings();let active=true,writes=0;
+ const registry=app as unknown as {plugins:{plugins:Record<string,{api:{createForm:(form:FormDefinition)=>Promise<void>}}>}};
+ registry.plugins.plugins['oxill-forms']!.api.createForm=async form=>{forms.push(form);active=false};
+ await ensureSavedForms(app,'Dedicated','Photos',bindings,async()=>{writes++},()=>active);assert.equal(forms.length,1);assert.equal(writes,0);assert.deepEqual(bindings,emptyBindings());
+});
+
+test('index traverses only the configured subtree and stops cancelled reads between batches', async () => {
+ const app=new MockApp();await app.vault.createFolder('Places');await app.vault.createFolder('Places/Sub');
+ for(let i=0;i<45;i++)await app.vault.create('Places/Sub/'+i+'.md','---\n'+stringify(frontmatterFor({...draft(),name:'Place '+i}))+'---\n');
+ app.vault.getMarkdownFiles=()=>{throw Error('Global vault scan must not run')};let reads=0;const read=app.vault.cachedRead.bind(app.vault);app.vault.cachedRead=async file=>{reads++;return read(file)};
+ const store=new PlaceStore(app as unknown as App,()=> 'Places');await store.list(()=>reads<20);assert.equal(reads,20);await store.list();assert.equal(reads,45);
 });
